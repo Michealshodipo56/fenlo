@@ -1,20 +1,39 @@
-<p align="center">
-  <img src="frontend/public/assets/img/fenlo-logo.svg" alt="Fenlo" width="96" height="96">
-</p>
+<div align="center">
+  <img src="logo.png" alt="Fenlo brand" width="160">
 
 # Fenlo
 
-**Upload an assignment → get a polished answer back.**
+**An AI-assisted study and document workspace.**
 
-Fenlo is an AI assignment helper for students. Paste instructions or upload a PDF/DOCX/image, choose **Full Assignment** or **Direct Answer**, then export to PDF, Word, TXT, or Markdown.
+[Live application](https://fenlo.vercel.app) · [API health](https://fenlo.onrender.com/health) · [Local setup](local_run.md)
 
-| | |
-|---|---|
-| **Live app** | [fenlo.vercel.app](https://fenlo.vercel.app) |
-| **API** | [fenlo.onrender.com](https://fenlo.onrender.com/health) |
-| **For** | Learning / study aid — not for submitting AI work as your own |
+![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
+![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white)
 
----
+</div>
+
+## Overview
+
+Fenlo brings AI-assisted explanations, document ingestion and formatted exports into a single student-facing workspace. It addresses the friction of moving between a document reader, an AI tool and a word processor. Students can provide their own instructions or upload material, choose a response format, review the generated draft and export it for further study.
+
+**Responsible use:** Fenlo is intended for learning, practice and draft assistance. Verify outputs independently, respect copyright and institutional rules, and never submit generated work as your own.
+
+## User journey
+
+```mermaid
+flowchart LR
+  A[Text or document] --> B[Parse input]
+  B --> C[Choose response mode]
+  C --> D[AI generation]
+  D --> E[Review draft]
+  E --> F[Export document]
+  D --> G[Submission history]
+```
+
+The frontend is a static SPA; an Express API handles parsing, generation, exports and history backed by Neon PostgreSQL. AI generation uses configurable providers.
+
+> **Project status:** development application. Paid-plan UI is experimental; payment integration is not implemented. Live service availability and output accuracy are not guaranteed.
 
 ## Features
 
