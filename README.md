@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="logo.png" alt="Fenlo brand" width="160">
+  <img src="assets/banner.jpg" alt="Fenlo — AI-assisted study and document workspace" width="100%">
 
 # Fenlo
 
