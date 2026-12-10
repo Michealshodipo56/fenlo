@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/banner.jpg" alt="Fenlo — AI-assisted study and document workspace" width="100%">
+  <a href="https://fenlo.vercel.app/"><img src="assets/banner.jpg" alt="Fenlo project preview" width="900"></a>
 
 # Fenlo
 
@@ -12,6 +12,14 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white)
 
 </div>
+
+## At a glance
+
+| Explore | What it does |
+| --- | --- |
+| **Start** | Paste the assignment or upload a supported file. |
+| **Format** | Choose the output style and review the generated answer. |
+| **Export** | Download the result as a supported document format. |
 
 ## Overview
 
