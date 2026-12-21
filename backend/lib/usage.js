@@ -6,6 +6,8 @@ let checked = false;
 
 /** Prefer memory store when MEMORY_MODE=1 or Neon is unreachable. */
 export async function useMemory() {
+  // A hosted outage must not pass as a new/empty account or reset usage.
+  if (process.env.VERCEL === '1' || process.env.VERCEL_ENV) return false;
   if (process.env.MEMORY_MODE === '1') {
     if (!checked) {
       console.warn('[fenlo] MEMORY_MODE=1 — skipping Neon, using in-memory store');

@@ -40,8 +40,8 @@ router.post('/', async (req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(buffer);
   } catch (err) {
-    console.error('export error:', err);
-    res.status(500).json({ error: err.message || 'Export failed' });
+    console.error('export error:', err?.code || err?.name || 'unknown');
+    res.status(500).json({ error: 'Export failed' });
   }
 });
 

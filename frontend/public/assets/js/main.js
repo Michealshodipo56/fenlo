@@ -1,4 +1,4 @@
-import { setUser, setUsage, setSubmissions } from './core/state.js';
+import { state, setUser, setUsage, setSubmissions } from './core/state.js';
 import { register, bootFromPath } from './core/router.js';
 import { onAuthChange, currentUser, signOut } from './core/auth.js';
 import { topbar, rerenderTopbar } from './components/topbar.js';
@@ -45,12 +45,19 @@ document.addEventListener('click', async (e) => {
   }
 });
 
+let syncGeneration = 0;
 async function syncFromServer() {
+  const userId = state.user?.id;
+  const generation = ++syncGeneration;
+  setUsage(null);
+  setSubmissions([]);
+  if (!userId) return;
   try {
     const [usageRes, subsRes] = await Promise.all([
       API.getUsage(),
       API.getSubmissions(),
     ]);
+    if (generation !== syncGeneration || state.user?.id !== userId) return;
     setUsage(usageRes);
     setSubmissions(subsRes.submissions || []);
   } catch (err) {

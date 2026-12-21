@@ -33,7 +33,7 @@ export function getPool() {
       /neon\.tech|sslmode=require/i.test(url);
     pool = new Pool({
       connectionString: url,
-      ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+      ssl: needsSsl ? { rejectUnauthorized: true } : undefined,
       max: 5,
       connectionTimeoutMillis: 8000,
     });

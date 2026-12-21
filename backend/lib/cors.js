@@ -12,8 +12,8 @@ export function corsOptions() {
       }
       cb(new Error(`CORS blocked: ${origin}`));
     },
-    credentials: true,
-    allowedHeaders: ['Content-Type', 'X-Fenlo-User-Id'],
+    credentials: false,
+    allowedHeaders: ['Content-Type', 'Authorization'],
     methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
   };
 }

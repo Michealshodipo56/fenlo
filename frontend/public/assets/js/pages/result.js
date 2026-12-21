@@ -1,7 +1,7 @@
 import { esc, formatDate, modeLabel, simpleMarkdownToHtml } from '../core/helpers.js';
 import { topbar, footer } from '../components/topbar.js';
 import { wireNav, navigate } from '../core/router.js';
-import { getSubmission, upsertSubmission, setUsage } from '../core/state.js';
+import { state, getSubmission, upsertSubmission, setUsage } from '../core/state.js';
 import { openExportModal } from '../components/export-modal.js';
 import { API } from '../core/api.js';
 import { toast } from '../core/toast.js';
@@ -10,6 +10,7 @@ const root = () => document.getElementById('app');
 
 export async function renderResult({ id }) {
   const r = root();
+  const userId = state.user?.id;
   r.innerHTML = `${topbar('history')}<main class="nb-wrap"><p style="font-family:var(--mono);font-size:13px;color:var(--ink-3);padding:40px 0;text-align:center">loading result…</p></main>${footer()}`;
   wireNav(r);
 
@@ -17,10 +18,13 @@ export async function renderResult({ id }) {
   if (!sub) {
     try {
       const res = await API.getSubmission(id);
+      if (state.user?.id !== userId) return;
       sub = res.submission;
       if (sub) upsertSubmission(sub);
     } catch { /* fall through */ }
   }
+
+  if (state.user?.id !== userId) return;
 
   if (!sub) {
     r.innerHTML = `${topbar('history')}<main class="nb-wrap"><div class="nb-empty"><h4>Submission not found</h4><p>This result doesn't exist or belongs to another account.</p><button class="nb-btn" data-nav="submit" type="button">new assignment →</button></div></main>${footer()}`;
@@ -77,7 +81,8 @@ export async function renderResult({ id }) {
       if (res.usage) setUsage(res.usage);
       if (res.submission) {
         upsertSubmission(res.submission);
-        sub = res.submission;
+        if (state.user?.id !== userId) return;
+      sub = res.submission;
       } else {
         sub.output = res.content;
       }

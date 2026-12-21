@@ -1,25 +1,25 @@
 import { toast } from './toast.js';
 import { API_BASE } from './config.js';
-import { getUserId } from './user.js';
+import { accountAccessToken } from './auth.js';
 
 function apiUrl(path) {
   const base = API_BASE || window.__FENLO_API_URL__ || '';
   return `${base}${path}`;
 }
 
-function authHeaders(extra = {}) {
+async function authHeaders(extra = {}) {
   return {
-    'X-Fenlo-User-Id': getUserId(),
     ...extra,
+    Authorization: `Bearer ${await accountAccessToken()}`,
   };
 }
 
 async function request(path, opts = {}) {
   const res = await fetch(apiUrl(path), {
     ...opts,
-    credentials: 'include',
+    credentials: 'omit',
     headers: {
-      ...authHeaders(),
+      ...(await authHeaders()),
       ...(opts.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...opts.headers,
     },
@@ -72,8 +72,8 @@ export const API = {
   async exportResult({ content, title, format }) {
     const res = await fetch(apiUrl('/api/export'), {
       method: 'POST',
-      credentials: 'include',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      credentials: 'omit',
+      headers: await authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ content, title, format }),
     });
     if (!res.ok) {

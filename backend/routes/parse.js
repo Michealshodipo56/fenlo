@@ -23,8 +23,8 @@ export function createParseRouter(maxMiB = 10) {
 
       res.json({ text, filename: req.file.originalname });
     } catch (err) {
-      console.error('parse error:', err);
-      res.status(500).json({ error: err.message || 'Parse failed' });
+      console.error('parse error:', err?.code || err?.name || 'unknown');
+      res.status(500).json({ error: 'Parse failed' });
     }
   });
 

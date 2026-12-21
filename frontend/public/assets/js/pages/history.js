@@ -3,23 +3,26 @@ import { topbar, footer } from '../components/topbar.js';
 import { wireNav, navigate } from '../core/router.js';
 import { state, setSubmissions } from '../core/state.js';
 import { API } from '../core/api.js';
-import { toast } from '../core/toast.js';
 
 const root = () => document.getElementById('app');
 
 export async function renderHistory() {
   const r = root();
+  const userId = state.user?.id;
+  let loadError = null;
   r.innerHTML = `${topbar('history')}<main class="nb-wrap nb-history"><p style="font-family:var(--mono);font-size:13px;color:var(--ink-3);padding:40px 0;text-align:center">loading history…</p></main>${footer()}`;
   wireNav(r);
 
   try {
     const res = await API.getSubmissions();
+    if (state.user?.id !== userId) return;
     setSubmissions(res.submissions || []);
   } catch (err) {
-    toast(err.message || 'Failed to load history', 'err');
+    loadError = err.message || 'Failed to load history';
   }
 
-  const subs = state.submissions;
+  if (state.user?.id !== userId) return;
+  const subs = loadError ? [] : state.submissions;
 
   r.innerHTML = `
   ${topbar('history')}
@@ -47,7 +50,7 @@ export async function renderHistory() {
       `).join('')}
     </div>` : `
     <div class="nb-empty">
-      <h4>No submissions yet</h4>
+      <h4>${loadError ? esc(loadError) : "No submissions yet"}</h4>
       <p>Your completed assignments will appear here. Start with your first one.</p>
       <button class="nb-btn primary" data-nav="submit" type="button">submit assignment →</button>
     </div>`}

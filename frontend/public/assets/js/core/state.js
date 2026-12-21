@@ -8,15 +8,23 @@ export const state = {
 };
 
 export function setUser(user) {
+  if (state.user?.id !== user?.id) {
+    state.submissions = [];
+    state.usageCount = 0;
+    state.usageLimit = 10;
+    state.plan = 'free';
+    state.usageLoaded = false;
+  }
   state.user = user;
   window.dispatchEvent(new CustomEvent('fenlo:state-changed'));
 }
 
-export function setUsage({ count, limit, plan, remaining }) {
+export function setUsage(usage) {
+  const { count, limit, plan } = usage || {};
   state.usageCount = count ?? 0;
   state.usageLimit = limit ?? 10;
   state.plan = plan ?? 'free';
-  state.usageLoaded = true;
+  state.usageLoaded = Boolean(usage);
   window.dispatchEvent(new CustomEvent('fenlo:state-changed'));
 }
 

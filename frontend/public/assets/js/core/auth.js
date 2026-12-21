@@ -1,7 +1,7 @@
 import { NEON_AUTH_URL } from './config.js';
 
 const AUTH_URL = (NEON_AUTH_URL || window.__FENLO_NEON_AUTH_URL__ || '').replace(/\/$/, '');
-const NEON_JS_VERSION = '0.6.2-beta';
+const NEON_AUTH_VERSION = '0.9.0';
 
 let _client = null;
 let _loadPromise = null;
@@ -19,7 +19,7 @@ async function getAuthClient() {
   if (_client) return _client;
   if (!_loadPromise) {
     _loadPromise = import(
-      `https://esm.sh/@neondatabase/neon-js@${NEON_JS_VERSION}/auth`
+      `https://esm.sh/@neon/auth@${NEON_AUTH_VERSION}`
     ).then((mod) => {
       _client = mod.createAuthClient(AUTH_URL);
       return _client;
@@ -79,6 +79,17 @@ export async function signOut() {
   if (result?.error) {
     throw new Error(result.error.message || 'Sign-out failed');
   }
+}
+
+export async function accountAccessToken() {
+  const auth = await getAuthClient();
+  if (!auth) throw new Error(authConfigError());
+  const result = await auth.token();
+  const token = result?.data?.token;
+  if (result?.error || typeof token !== 'string' || !token) {
+    throw new Error('Sign in to continue.');
+  }
+  return token;
 }
 
 export async function currentUser() {

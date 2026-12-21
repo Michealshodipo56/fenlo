@@ -80,12 +80,11 @@ test('fixture access denied when a real service variable is supplied or deployed
     await r.text();
   }
 });
-test('existing standalone app still serves original routes without the preview gate', async t => {
+test('standalone app no longer accepts a claimed user ID', async t => {
   setEnv(t,{MEMORY_MODE:'1'});
   const url=await appUrl(t,createApp());
   const health=await fetch(url+'/health');
-  assert.equal((await health.json()).db.memory,true);
+  assert.deepEqual((await health.json()).db,{connected:false});
   const history=await fetch(url+'/api/submissions',{headers:{'X-Fenlo-User-Id':'dummy-fixture'}});
-  assert.equal(history.status,200);
-  assert.deepEqual(await history.json(),{submissions:[]});
+  assert.equal(history.status,401);
 });

@@ -42,8 +42,8 @@ router.post('/', requireUser, async (req, res) => {
 
     res.json({ content, mode, submission, usage });
   } catch (err) {
-    console.error('generate error:', err);
-    res.status(500).json({ error: err.message || 'Generation failed' });
+    console.error('generate error:', err?.code || err?.name || 'unknown');
+    res.status(500).json({ error: 'Generation failed' });
   }
 });
 
