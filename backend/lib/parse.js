@@ -13,9 +13,14 @@ export async function parseUploadedFile(buffer, filename, mimeType) {
   }
 
   if (ext === 'pdf' || mimeType === 'application/pdf') {
-    const pdfParse = (await import('pdf-parse')).default;
-    const data = await pdfParse(buffer);
-    return data.text || '';
+    const { PDFParse } = await import('pdf-parse');
+    const parser = new PDFParse({ data: Uint8Array.from(buffer), isEvalSupported: false });
+    try {
+      const result = await parser.getText();
+      return result.text || '';
+    } finally {
+      await parser.destroy();
+    }
   }
 
   if (['png', 'jpg', 'jpeg', 'webp'].includes(ext) || mimeType?.startsWith('image/')) {
