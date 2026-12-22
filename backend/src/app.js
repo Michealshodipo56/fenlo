@@ -1,7 +1,7 @@
 import express from 'express';
-import { fileURLToPath } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import cors from 'cors';
+import previewAssets from '../generated/preview-assets.mjs';
 import { allowedOrigins, allowSameOriginPreview, corsOptions } from '../lib/cors.js';
 import { authenticate } from '../lib/user.js';
 import { pingBudget } from '../lib/usage.js';
@@ -30,15 +30,24 @@ function previewAllows(req) {
 export function createApp({ verificationOnly = false, verify = null,
   hosted = false, generate = createGenerationService() } = {}) {
   const app = express();
-  if (allowSameOriginPreview() && process.env.VERCEL !== '1') {
-    // Standalone reproduction only. Vercel serves public/ itself and rewrites
-    // the fixed SPA routes from vercel.json before the function.
-    const dir = fileURLToPath(new URL('../public/', import.meta.url));
-    app.use(express.static(dir, { index: 'index.html', redirect: false }));
-    app.get(['/submit', '/history', '/pricing', '/about', '/result/:id'],
-      (_req, res, next) => res.sendFile('index.html', { root: dir }, err => { if (err) next(err); }));
-    app.get('/og-cover.jpg',
-      (_req, res, next) => res.sendFile('assets/img/og-cover.jpg', { root: dir }, err => { if (err) next(err); }));
+  if (allowSameOriginPreview()) {
+    // CDN may serve public/ itself. Vercel can still send requests here if the
+    // Express builder does not collect generated assets. Importing the manifest
+    // directly ensures the same public files are bundled with this function.
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      let path = req.path;
+      if (/^\/(?:submit|history|pricing|about|result\/[^/]+)?\/?$/.test(path)) path = '/index.html';
+      if (path === '/og-cover.jpg') path = '/assets/img/og-cover.jpg';
+      if (!Object.hasOwn(previewAssets, path)) return next();
+      const [type, encoded] = previewAssets[path];
+      res.set({
+        'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'X-Robots-Tag': 'noindex, nofollow',
+      });
+      return res.send(Buffer.from(encoded, 'base64'));
+    });
   }
   app.use(cors(corsOptions()));
   const verifyAccount = authenticate(verify);
