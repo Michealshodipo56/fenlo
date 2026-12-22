@@ -1,7 +1,8 @@
 import express from 'express';
+import { fileURLToPath } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import cors from 'cors';
-import { corsOptions } from '../lib/cors.js';
+import { allowedOrigins, allowSameOriginPreview, corsOptions } from '../lib/cors.js';
 import { authenticate } from '../lib/user.js';
 import { pingBudget } from '../lib/usage.js';
 import { createGenerationService, providerReady } from '../lib/generation.js';
@@ -29,13 +30,23 @@ function previewAllows(req) {
 export function createApp({ verificationOnly = false, verify = null,
   hosted = false, generate = createGenerationService() } = {}) {
   const app = express();
+  if (allowSameOriginPreview() && process.env.VERCEL !== '1') {
+    // Standalone reproduction only. Vercel serves public/ itself and rewrites
+    // the fixed SPA routes from vercel.json before the function.
+    const dir = fileURLToPath(new URL('../public/', import.meta.url));
+    app.use(express.static(dir, { index: 'index.html', redirect: false }));
+    app.get(['/submit', '/history', '/pricing', '/about', '/result/:id'],
+      (_req, res, next) => res.sendFile('index.html', { root: dir }, err => { if (err) next(err); }));
+    app.get('/og-cover.jpg',
+      (_req, res, next) => res.sendFile('assets/img/og-cover.jpg', { root: dir }, err => { if (err) next(err); }));
+  }
   app.use(cors(corsOptions()));
   const verifyAccount = authenticate(verify);
   const hostedAccountsEnabled = () => (
     (process.env.VERCEL_ENV === 'preview' && process.env.FENLO_ACCOUNTS_PREVIEW === '1') ||
     (process.env.VERCEL_ENV === 'production' && process.env.FENLO_ACCOUNTS_PRODUCTION === '1')
   ) && Boolean(process.env.NEON_AUTH_URL) && Boolean(process.env.DATABASE_URL) &&
-    Boolean(process.env.ALLOWED_ORIGINS?.trim()) && !process.env.ALLOWED_ORIGINS.split(',').some(o => o.trim() === '*');
+    allowedOrigins().length > 0 && !allowedOrigins().includes('*');
   app.use((req, res, next) => {
     if (req.method === 'GET' && req.path === '/health') return next();
     if (verificationOnly && previewAllows(req)) return next();

@@ -67,3 +67,31 @@ audited entitlement source before re-enabling product tiers.
    exposing the recovered history. Verify original records with a controlled
    account and preserve the previous frontend configuration for rollback
    without re-exposing the insecure API.
+
+## One-origin Preview (optional)
+
+On **Preview only**, set `FENLO_SAME_ORIGIN_PREVIEW=1` and keep the Express
+project root at `backend`. The build needs access to the sibling `frontend/`
+source (enable Vercel's monorepo option to include files outside the root if
+necessary). `npm run build:preview` copies frontend inputs to a scratch directory,
+builds the SPA with a relative API URL, and publishes the result as
+`backend/public/`. The original frontend is not modified. Vercel serves static
+assets directly from `public/`, rewrites the known SPA routes, and leaves
+`/api/*` and `/health` on the Express function. Preview HTML and robots exclude
+indexing; production canonical metadata is retained.
+
+Use the exact generated `https://${VERCEL_URL}` Preview link, not an arbitrary
+alias, and add that exact HTTPS origin to the **disposable** Neon Auth branch.
+For authenticated staging also use the settings above, including
+`FENLO_ACCOUNTS_PREVIEW=1`, `NEON_AUTH_URL` and `DATABASE_URL`. The API derives
+the exact same-origin allowlist from Vercel's trusted deployment environment URL;
+it does not use incoming Host headers. Continue to use an explicit
+`ALLOWED_ORIGINS` on split deployments. The combined build refuses to generate
+frontend files when `VERCEL_ENV=production`; existing standalone frontend
+build and API-only default are unchanged.
+
+Local reproduction (without real DB or provider keys):
+`cd backend; FENLO_SAME_ORIGIN_PREVIEW=1 npm run build:preview;
+FENLO_SAME_ORIGIN_PREVIEW=1 VERCEL_ENV=preview npm start`.
+Check `/`, `/history`, `/result/example`, `/assets/js/core/config.js` and
+`/health`. The API must stay unavailable without account configuration.
