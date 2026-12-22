@@ -30,7 +30,9 @@ function previewAllows(req) {
 export function createApp({ verificationOnly = false, verify = null,
   hosted = false, generate = createGenerationService() } = {}) {
   const app = express();
-  if (allowSameOriginPreview()) {
+  const productionFrontend = process.env.VERCEL_ENV === 'production' &&
+    process.env.FENLO_SAME_ORIGIN_PRODUCTION === '1' && process.env.FENLO_ACCOUNTS_PRODUCTION === '1';
+  if (allowSameOriginPreview() || productionFrontend) {
     // CDN may serve public/ itself. Vercel can still send requests here if the
     // Express builder does not collect generated assets. Importing the manifest
     // directly ensures the same public files are bundled with this function.
@@ -44,16 +46,22 @@ export function createApp({ verificationOnly = false, verify = null,
       res.set({
         'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
         'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin',
-        'X-Robots-Tag': 'noindex, nofollow',
+        ...(productionFrontend ? {} : { 'X-Robots-Tag': 'noindex, nofollow' }),
       });
       return res.send(Buffer.from(encoded, 'base64'));
     });
   }
   app.use(cors(corsOptions()));
   const verifyAccount = authenticate(verify);
+  const productionDataReady = () => {
+    try {
+      return process.env.NEON_AUTH_URL === 'https://ep-tiny-wind-ai3siy50.neonauth.c-4.us-east-1.aws.neon.tech/neondb/auth' &&
+        new URL(process.env.DATABASE_URL).pathname === '/fenlo_fallback';
+    } catch { return false; }
+  };
   const hostedAccountsEnabled = () => (
     (process.env.VERCEL_ENV === 'preview' && process.env.FENLO_ACCOUNTS_PREVIEW === '1') ||
-    (process.env.VERCEL_ENV === 'production' && process.env.FENLO_ACCOUNTS_PRODUCTION === '1')
+    (process.env.VERCEL_ENV === 'production' && process.env.FENLO_ACCOUNTS_PRODUCTION === '1' && productionDataReady())
   ) && Boolean(process.env.NEON_AUTH_URL) && Boolean(process.env.DATABASE_URL) &&
     allowedOrigins().length > 0 && !allowedOrigins().includes('*');
   app.use((req, res, next) => {
