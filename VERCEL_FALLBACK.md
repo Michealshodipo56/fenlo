@@ -77,8 +77,11 @@ necessary). `npm run build:preview` copies frontend inputs to a scratch director
 builds the SPA with a relative API URL, and publishes the result as
 `backend/public/`. The original frontend is not modified. Vercel serves static
 assets directly from `public/`, rewrites the known SPA routes, and leaves
-`/api/*` and `/health` on the Express function. Preview HTML and robots exclude
-indexing; production canonical metadata is retained.
+`/api/*` and `/health` on the Express function. If the CDN does not collect
+generated static assets, Express serves the same exact assets from its traced,
+build-generated module. Only the preview build emits asset bytes; do not commit
+the generated manifest. Preview HTML and robots exclude indexing; production
+canonical metadata is retained.
 
 Use the exact generated `https://${VERCEL_URL}` Preview link, not an arbitrary
 alias, and add that exact HTTPS origin to the **disposable** Neon Auth branch.
