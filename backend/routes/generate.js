@@ -1,50 +1,32 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { generateContent } from '../lib/ai.js';
-import { canGenerate, incrementUsage } from '../lib/usage.js';
+import { createGenerationService, generationError, MAX_INPUT } from '../lib/generation.js';
 import { createSubmission, truncateTitle } from '../lib/submissions.js';
 import { requireUser } from '../lib/user.js';
 
-const router = Router();
-
-router.post('/', requireUser, async (req, res) => {
-  try {
+export function createGenerateRouter(generate = createGenerationService()) {
+  const router = Router();
+  router.post('/', requireUser, async (req, res) => {
     const { text, mode = 'full', fileName } = req.body || {};
+    if (typeof text !== 'string' || !text.trim() || text.length > MAX_INPUT) {
+      return res.status(400).json({ error: `Assignment text must contain 1–${MAX_INPUT} characters.` });
+    }
+    if (!['full', 'direct'].includes(mode) || (fileName != null &&
+        (typeof fileName !== 'string' || fileName.length > 255))) {
+      return res.status(400).json({ error: 'Invalid mode or file name.' });
+    }
+
     const userId = req.userId;
-
-    if (!text?.trim()) {
-      return res.status(400).json({ error: 'Assignment text is required' });
+    const input = text.trim();
+    try {
+      const result = await generate({ userId, text: input, mode, save: output =>
+        createSubmission({ id: randomUUID(), userId, title: truncateTitle(input),
+          input, output, mode, fileName: fileName || null }),
+      });
+      res.json(result);
+    } catch (err) {
+      return generationError(err, res);
     }
-    if (!['full', 'direct'].includes(mode)) {
-      return res.status(400).json({ error: 'Invalid mode' });
-    }
-
-    const gate = await canGenerate(userId);
-    if (!gate.allowed) {
-      return res.status(429).json({ error: gate.error, usage: gate.usage });
-    }
-
-    const content = await generateContent({ text: text.trim(), mode });
-    const id = randomUUID();
-    const title = truncateTitle(text);
-
-    const submission = await createSubmission({
-      id,
-      userId,
-      title,
-      input: text.trim(),
-      output: content,
-      mode,
-      fileName: fileName || null,
-    });
-
-    const usage = await incrementUsage(userId);
-
-    res.json({ content, mode, submission, usage });
-  } catch (err) {
-    console.error('generate error:', err?.code || err?.name || 'unknown');
-    res.status(500).json({ error: 'Generation failed' });
-  }
-});
-
-export default router;
+  });
+  return router;
+}

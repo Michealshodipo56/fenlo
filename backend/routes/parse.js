@@ -16,7 +16,13 @@ export function createParseRouter(maxMiB = 10) {
         return res.status(400).json({ error: 'No file uploaded' });
       }
 
-      const text = await parseUploadedFile(req.file.buffer, req.file.originalname, req.file.mimetype);
+      if (!/\.(pdf|docx|txt)$/i.test(req.file.originalname)) {
+        return res.status(415).json({ error: 'Choose a PDF, DOCX, or TXT file.' });
+      }
+      const text = await parseUploadedFile(req.file.buffer, req.file.originalname);
+      if (!text || text.length > 25000) {
+        return res.status(422).json({ error: 'Choose a document with up to 25,000 characters of selectable text.' });
+      }
       if (!text.trim()) {
         return res.status(400).json({ error: 'Could not extract text from file' });
       }

@@ -1,10 +1,9 @@
 import { Router } from 'express';
 import { listSubmissions, getSubmission, updateSubmissionOutput } from '../lib/submissions.js';
-import { canGenerate, incrementUsage } from '../lib/usage.js';
-import { generateContent } from '../lib/ai.js';
+import { createGenerationService, generationError, MAX_INPUT } from '../lib/generation.js';
 import { requireUser } from '../lib/user.js';
 
-export function createSubmissionsRouter({ allowGeneration = true } = {}) {
+export function createSubmissionsRouter({ generate = createGenerationService() } = {}) {
   const router = Router();
 
   router.get('/', requireUser, async (req, res) => {
@@ -13,7 +12,7 @@ export function createSubmissionsRouter({ allowGeneration = true } = {}) {
       res.json({ submissions });
     } catch (err) {
       console.error('list submissions error:', err?.code || err?.name || 'unknown');
-      res.status(500).json({ error: 'Failed to load history' });
+      res.status(503).json({ error: 'Failed to load history' });
     }
   });
 
@@ -26,30 +25,27 @@ export function createSubmissionsRouter({ allowGeneration = true } = {}) {
       res.json({ submission });
     } catch (err) {
       console.error('get submission error:', err?.code || err?.name || 'unknown');
-      res.status(500).json({ error: 'Failed to load submission' });
+      res.status(503).json({ error: 'Failed to load submission' });
     }
   });
 
-  if (allowGeneration) router.post('/:id/regenerate', requireUser, async (req, res) => {
+  router.post('/:id/regenerate', requireUser, async (req, res) => {
     try {
       const submission = await getSubmission(req.userId, req.params.id);
       if (!submission) {
         return res.status(404).json({ error: 'Submission not found' });
       }
 
-      const gate = await canGenerate(req.userId);
-      if (!gate.allowed) {
-        return res.status(429).json({ error: gate.error, usage: gate.usage });
+      if (typeof submission.input !== 'string' || submission.input.length > MAX_INPUT) {
+        return res.status(400).json({ error: 'Saved assignment exceeds the generation size limit.' });
       }
-
-      const content = await generateContent({ text: submission.input, mode: submission.mode });
-      const updated = await updateSubmissionOutput(req.userId, submission.id, content);
-      const usage = await incrementUsage(req.userId);
-
-      res.json({ content, submission: updated, usage });
+      const result = await generate({
+        userId: req.userId, text: submission.input, mode: submission.mode,
+        save: output => updateSubmissionOutput(req.userId, submission.id, output),
+      });
+      res.json(result);
     } catch (err) {
-      console.error('regenerate error:', err?.code || err?.name || 'unknown');
-      res.status(500).json({ error: 'Regeneration failed' });
+      return generationError(err, res);
     }
   });
 

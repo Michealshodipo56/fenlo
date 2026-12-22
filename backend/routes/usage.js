@@ -10,7 +10,7 @@ router.get('/', requireUser, async (req, res) => {
     res.json(usage);
   } catch (err) {
     console.error('usage error:', err?.code || err?.name || 'unknown');
-    res.status(500).json({ error: 'Failed to load usage' });
+    res.status(503).json({ error: 'Failed to load usage' });
   }
 });
 

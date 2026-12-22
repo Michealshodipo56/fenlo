@@ -1,105 +1,71 @@
-import { query, hasDb, pingDb } from './db.js';
-import * as mem from './memory-store.js';
+import { forceMemoryMode, inTransaction, query } from './db.js';
+import { memoryGetUsage } from './memory-store.js';
 
-let forceMemory = process.env.MEMORY_MODE === '1';
-let checked = false;
+export const useMemory = forceMemoryMode;
+const PERIOD = "date_trunc('month', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'";
 
-/** Prefer memory store when MEMORY_MODE=1 or Neon is unreachable. */
-export async function useMemory() {
-  // A hosted outage must not pass as a new/empty account or reset usage.
-  if (process.env.VERCEL === '1' || process.env.VERCEL_ENV) return false;
-  if (process.env.MEMORY_MODE === '1') {
-    if (!checked) {
-      console.warn('[fenlo] MEMORY_MODE=1 — skipping Neon, using in-memory store');
-      checked = true;
-      forceMemory = true;
-    }
-    return true;
-  }
-  if (forceMemory) return true;
-  if (!hasDb()) return true;
-  if (checked) return forceMemory;
-  checked = true;
-  const ping = await pingDb();
-  if (!ping.connected) {
-    console.warn('[fenlo] DB unreachable — using in-memory store for local testing:', ping.reason);
-    forceMemory = true;
-  }
-  return forceMemory;
+export function positiveInt(value) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 && number <= 1_000_000 ? number : null;
+}
+
+export function quotaConfiguration() {
+  const accountCap = positiveInt(process.env.FENLO_GENERATION_MONTHLY_CAP);
+  const globalCap = positiveInt(process.env.FENLO_GENERATION_GLOBAL_MONTHLY_CAP);
+  return accountCap && globalCap && accountCap <= globalCap ? { accountCap, globalCap } : null;
+}
+
+function publicUsage(count, limit) {
+  // Prior versions let clients choose their own plan. Do not trust those legacy values
+  // as billing evidence, and do not modify historical plan rows here.
+  return { count, plan: 'free', limit, remaining: Math.max(0, limit - count) };
 }
 
 export async function getUsage(userId) {
-  if (await useMemory()) return mem.memoryGetUsage(userId);
-
+  if (useMemory()) return memoryGetUsage(userId);
+  const limit = positiveInt(process.env.FENLO_GENERATION_MONTHLY_CAP) ??
+    positiveInt(process.env.FREE_TIER_LIMIT) ?? 10;
   const { rows } = await query(
-    `SELECT user_id, count, plan, reset_at FROM usage WHERE user_id = $1`,
-    [userId],
+    `SELECT CASE WHEN reset_at >= ${PERIOD} THEN GREATEST(COALESCE(count, 0), 0) ELSE 0 END AS count
+     FROM usage WHERE user_id = $1`, [userId],
   );
-
-  const limit_default = parseInt(process.env.FREE_TIER_LIMIT || '10', 10);
-
-  if (!rows.length) {
-    return { count: 0, plan: 'free', limit: limit_default, remaining: limit_default };
-  }
-
-  let { count, plan, reset_at: resetAt } = rows[0];
-  const start = monthStart();
-
-  if (new Date(resetAt) < start) {
-    await query(`UPDATE usage SET count = 0, reset_at = NOW() WHERE user_id = $1`, [userId]);
-    count = 0;
-  }
-
-  const limit = limitForPlan(plan);
-  const remaining = limit === Infinity ? Infinity : Math.max(0, limit - count);
-  return { count, plan, limit, remaining };
+  return publicUsage(rows[0]?.count ?? 0, limit);
 }
 
-export async function canGenerate(userId) {
-  if (await useMemory()) return mem.memoryCanGenerate(userId);
-  const usage = await getUsage(userId);
-  if (usage.limit === Infinity) return { allowed: true, usage };
-  if (usage.count >= usage.limit) {
-    return { allowed: false, usage, error: `Free tier limit reached (${usage.limit}/month). Upgrade to continue.` };
-  }
-  return { allowed: true, usage };
+export class GenerationLimit extends Error {}
+
+export async function reserveGeneration(userId, { accountCap, globalCap }) {
+  return inTransaction(async (client) => {
+    const { rows } = await client.query(
+      `INSERT INTO usage (user_id, count, plan, reset_at) VALUES ($1, 1, 'free', ${PERIOD})
+       ON CONFLICT (user_id) DO UPDATE SET
+         count = (CASE WHEN usage.reset_at >= ${PERIOD} THEN GREATEST(COALESCE(usage.count, 0), 0) ELSE 0 END) + 1,
+         reset_at = ${PERIOD}
+       WHERE usage.reset_at IS NULL OR usage.reset_at < ${PERIOD} OR COALESCE(usage.count, 0) < $2
+       RETURNING count, to_char(reset_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS period`, [userId, accountCap],
+    );
+    if (!rows.length) throw new GenerationLimit('Your monthly generation limit has been reached.');
+    const { count, period } = rows[0];
+    const budget = await client.query(
+      `INSERT INTO fenlo_generation_budget (period, count) VALUES ($1::date, 1)
+       ON CONFLICT (period) DO UPDATE SET count=fenlo_generation_budget.count + 1
+       WHERE fenlo_generation_budget.count < $2 RETURNING count`, [period, globalCap],
+    );
+    if (!budget.rows.length) throw new GenerationLimit('Fenlo’s monthly generation limit has been reached.');
+    return { userId, period, usage: publicUsage(count, accountCap) };
+  });
 }
 
-export async function incrementUsage(userId) {
-  if (await useMemory()) return mem.memoryIncrementUsage(userId);
+// Reservation counts attempts against the hard global provider budget, including errors,
+// since providers may bill a request that timed out. Only refund the student's credit.
+export async function releaseAccountReservation({ userId, period }) {
   await query(
-    `INSERT INTO usage (user_id, count, plan, reset_at)
-     VALUES ($1, 1, 'free', NOW())
-     ON CONFLICT (user_id)
-     DO UPDATE SET count = usage.count + 1`,
-    [userId],
+    `UPDATE usage SET count = GREATEST(count - 1, 0)
+     WHERE user_id=$1 AND (reset_at AT TIME ZONE 'UTC')::date=$2::date`, [userId, period],
   );
-  return getUsage(userId);
 }
 
-export async function setPlan(userId, plan) {
-  if (await useMemory()) return mem.memorySetPlan(userId, plan);
-  await query(
-    `INSERT INTO usage (user_id, count, plan, reset_at)
-     VALUES ($1, 0, $2, NOW())
-     ON CONFLICT (user_id)
-     DO UPDATE SET plan = $2`,
-    [userId, plan],
-  );
-  return getUsage(userId);
-}
-
-const PLAN_LIMITS = {
-  free: () => parseInt(process.env.FREE_TIER_LIMIT || '10', 10),
-  student: () => 50,
-  pro: () => Infinity,
-};
-
-function limitForPlan(plan) {
-  return (PLAN_LIMITS[plan] || PLAN_LIMITS.free)();
-}
-
-function monthStart() {
-  const d = new Date();
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+export async function pingBudget() {
+  try { await query('SELECT 1 FROM fenlo_generation_budget LIMIT 0'); return true; }
+  catch { return false; }
 }

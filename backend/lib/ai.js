@@ -5,7 +5,7 @@ Rules:
 - For essays/reports: write a full introduction, body, and conclusion with proper headings where useful.
 - For problem sets / short questions: write the actual answers (worked solutions with final results).
 - For code tasks: write working code with brief comments.
-- Use a professional academic tone. Include APA-style citations with plausible academic sources when appropriate.
+- Use a professional academic tone. When citations are provided, cite sources accurately; do not invent references.
 - Format in Markdown.
 - Do NOT write study guides, outlines-only, "steps to follow", "how you should approach this", tips, or meta commentary.
 - Do NOT say you are an AI or refuse to complete the work.
@@ -31,114 +31,60 @@ function userMessage(text, mode) {
   return `Complete this assignment. Write the full finished response, not an outline or steps for me to follow.\n\n---\n${text}\n---`;
 }
 
-export async function generateContent({ text, mode }) {
+export function providerConfiguration() {
+  if (process.env.FENLO_GENERATION_ENABLED !== '1') return null;
+  const name = process.env.FENLO_AI_PROVIDER;
+  if (name !== 'groq' && name !== 'gemini') return null;
+  const key = (process.env[name === 'groq' ? 'GROQ_API_KEY' : 'GEMINI_API_KEY'] || '').trim();
+  const model = (process.env[name === 'groq' ? 'GROQ_MODEL' : 'GEMINI_MODEL'] || '').trim();
+  if (!key || !/^[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$/.test(model) ||
+      (name === 'gemini' && !/^[a-zA-Z0-9_-]+$/.test(model))) return null;
+  return { name, key, model };
+}
+
+export class GenerationProviderError extends Error {}
+
+export async function generateContent({ text, mode, provider }) {
   const system = mode === 'direct' ? DIRECT_ANSWER_PROMPT : FULL_ASSIGNMENT_PROMPT;
   const user = userMessage(text, mode);
-  const groqKey = process.env.GROQ_API_KEY;
-  const geminiKey = process.env.GEMINI_API_KEY;
-
-  if (groqKey) {
-    const result = await callGroq({ groqKey, system, user });
-    if (result) return result;
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error(
-        'Groq API failed — verify GROQ_API_KEY and GROQ_MODEL on the server.',
-      );
-    }
-  }
-  if (geminiKey) {
-    const result = await callGemini({ geminiKey, system, user });
-    if (result) return result;
-  }
-
-  return demoResponse(text, mode);
-}
-
-async function callGroq({ groqKey, system, user }) {
+  const { name, key, model } = provider;
+  const groq = name === 'groq';
   try {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    const res = await fetch(groq
+      ? 'https://api.groq.com/openai/v1/chat/completions'
+      : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(25000),
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${groqKey}`,
+        ...(groq ? { Authorization: `Bearer ${key}` } : { 'x-goog-api-key': key }),
       },
-      body: JSON.stringify({
-        model: process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
+      body: JSON.stringify(groq ? {
+        model,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
         temperature: 0.5,
-        max_tokens: 4000,
-      }),
-    });
-    if (!res.ok) {
-      console.warn('Groq error:', await res.text());
-      return null;
-    }
-    const data = await res.json();
-    const message = data.choices?.[0]?.message;
-    const content = message?.content?.trim();
-    if (content) return content;
-    // Some Groq models (e.g. gpt-oss-*) return text in `reasoning` with empty `content`.
-    return message?.reasoning?.trim() || null;
-  } catch (err) {
-    console.warn('Groq request failed:', err.message);
-    return null;
-  }
-}
-
-async function callGemini({ geminiKey, system, user }) {
-  try {
-    const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+        max_completion_tokens: 4000,
+      } : {
         systemInstruction: { parts: [{ text: system }] },
-        contents: [{ parts: [{ text: user }] }],
+        contents: [{ role: 'user', parts: [{ text: user }] }],
+        generationConfig: { maxOutputTokens: 4000, temperature: 0.5 },
       }),
     });
     if (!res.ok) {
-      console.warn('Gemini error:', await res.text());
-      return null;
+      await res.body?.cancel();
+      throw new GenerationProviderError('The configured AI provider rejected the request.');
     }
     const data = await res.json();
-    return data.candidates?.[0]?.content?.parts?.[0]?.text || null;
+    const content = groq ? data.choices?.[0]?.message?.content :
+      data.candidates?.[0]?.content?.parts?.filter(part => !part.thought && typeof part.text === 'string')
+        ?.map(part => part.text).join('');
+    if (typeof content !== 'string' || !content.trim() || content.length > 100000) {
+      throw new GenerationProviderError('The configured AI provider returned no usable response.');
+    }
+    return content.trim();
   } catch (err) {
-    console.warn('Gemini request failed:', err.message);
-    return null;
+    if (err instanceof GenerationProviderError) throw err;
+    throw new GenerationProviderError('The configured AI provider is unavailable.');
   }
-}
-
-function demoResponse(text, mode) {
-  const preview = text.slice(0, 120).replace(/\n/g, ' ');
-  if (mode === 'direct') {
-    return `# Direct Answer (Demo Mode)
-
-> Set \`GROQ_API_KEY\` or \`GEMINI_API_KEY\` on the API server for real AI output.
-
-**Answer:** Statistics is the science of collecting, organizing, analyzing, and interpreting data to make decisions or draw conclusions.
-
-*(Demo stub for: "${preview}…")*`;
-  }
-
-  return `# Assignment Response (Demo Mode)
-
-> Set \`GROQ_API_KEY\` or \`GEMINI_API_KEY\` on the API server for real AI output.
-
-## Introduction
-
-Statistics is the branch of mathematics concerned with collecting, summarizing, and analyzing data so that informed conclusions can be drawn.
-
-## Main Body
-
-Statistics covers descriptive methods (tables, charts, averages) and inferential methods (samples used to estimate population characteristics). It underpins research, business decisions, and public policy.
-
-## Conclusion
-
-In short, statistics turns raw data into usable knowledge.
-
-*(Demo stub for: "${preview}…")*`;
 }

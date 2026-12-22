@@ -3,8 +3,10 @@ import { timingSafeEqual } from 'node:crypto';
 import cors from 'cors';
 import { corsOptions } from '../lib/cors.js';
 import { authenticate } from '../lib/user.js';
+import { pingBudget } from '../lib/usage.js';
+import { createGenerationService, providerReady } from '../lib/generation.js';
 import { pingDb } from '../lib/db.js';
-import generateRouter from '../routes/generate.js';
+import { createGenerateRouter } from '../routes/generate.js';
 import { createParseRouter } from '../routes/parse.js';
 import exportRouter from '../routes/export.js';
 import { createSubmissionsRouter } from '../routes/submissions.js';
@@ -25,14 +27,15 @@ function previewAllows(req) {
 }
 
 export function createApp({ verificationOnly = false, verify = null,
-  hosted = false } = {}) {
+  hosted = false, generate = createGenerationService() } = {}) {
   const app = express();
   app.use(cors(corsOptions()));
   const verifyAccount = authenticate(verify);
-  const hostedAccountsEnabled = () => process.env.VERCEL_ENV === 'preview' &&
-    process.env.FENLO_ACCOUNTS_PREVIEW === '1' && Boolean(process.env.NEON_AUTH_URL) &&
-    Boolean(process.env.DATABASE_URL) && process.env.MEMORY_MODE !== '1' &&
-    process.env.MEMORY_MODE !== 'true';
+  const hostedAccountsEnabled = () => (
+    (process.env.VERCEL_ENV === 'preview' && process.env.FENLO_ACCOUNTS_PREVIEW === '1') ||
+    (process.env.VERCEL_ENV === 'production' && process.env.FENLO_ACCOUNTS_PRODUCTION === '1')
+  ) && Boolean(process.env.NEON_AUTH_URL) && Boolean(process.env.DATABASE_URL) &&
+    Boolean(process.env.ALLOWED_ORIGINS?.trim()) && !process.env.ALLOWED_ORIGINS.split(',').some(o => o.trim() === '*');
   app.use((req, res, next) => {
     if (req.method === 'GET' && req.path === '/health') return next();
     if (verificationOnly && previewAllows(req)) return next();
@@ -51,26 +54,32 @@ export function createApp({ verificationOnly = false, verify = null,
     const db = await pingDb();
     if (hosted) {
       return res.status(db.connected ? 200 : 503).json({
-        ok: db.connected, service: 'fenlo-api', mode: 'accounts-preview', ready: db.connected,
+        ok: db.connected, service: 'fenlo-api',
+        mode: process.env.VERCEL_ENV === 'production' ? 'accounts-production' : 'accounts-preview',
+        ready: db.connected, generationReady: db.connected && providerReady() && await pingBudget(),
       });
     }
     res.json({ ok: db.connected, service: 'fenlo-api', db: { connected: db.connected } });
   });
 
-  if (!hosted) app.use('/api/generate', generateRouter);
+  app.use('/api/generate', createGenerateRouter(generate));
   app.use('/api/parse', createParseRouter(verificationOnly ? 4 : 10));
   app.use('/api/export', exportRouter);
-  app.use('/api/submissions', createSubmissionsRouter({ allowGeneration: !hosted }));
+  app.use('/api/submissions', createSubmissionsRouter({ generate }));
   app.use('/api/usage', usageRouter);
 
-  app.use((err, _req, res, next) => {
+  app.use((_req, res) => res.status(404).json({ error: 'Not found.' }));
+  app.use((err, _req, res, _next) => {
     if (err?.message?.startsWith('CORS blocked')) {
       return res.status(403).json({ error: 'Origin not allowed.' });
     }
     if (err?.code === 'LIMIT_FILE_SIZE') {
       return res.status(413).json({ error: 'File exceeds the upload size limit.' });
     }
-    next(err);
+    if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request body is too large.' });
+    if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON.' });
+    console.error('Fenlo request failed', err?.code || err?.name || 'unknown');
+    res.status(500).json({ error: 'Request failed.' });
   });
   return app;
 }
