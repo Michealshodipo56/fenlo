@@ -18,17 +18,17 @@ const one=async(label)=>{
 let pool,server;const uuidA=randomUUID(),uuidB=randomUUID();
 try{check(process.env.VERCEL_ENV==='preview'&&process.env.NEON_AUTH_URL===safeAuth&&new URL(process.env.DATABASE_URL).pathname==='/fenlo_fallback_qa');
  const a=await one('A'),b=await one('B');
- stage='managed-JWT-and-db';const {createNeonVerifier}=await import('./lib/user.js');const verify=createNeonVerifier(safeAuth);
+ stage='managed-JWT-and-db';const {createNeonVerifier}=await import('../lib/user.js');const verify=createNeonVerifier(safeAuth);
  const claims=JSON.parse(Buffer.from(a.token.split('.')[1],'base64url')); const expected=new URL(safeAuth).origin;
  console.log('Fenlo QA approved claim checks '+JSON.stringify({subjectMatches:claims.sub===a.id,issuerMatches:claims.iss===expected,audienceMatches:claims.aud===expected||Array.isArray(claims.aud)&&claims.aud.includes(expected),rolePresent:typeof claims.role==='string',roleAuthenticated:claims.role==='authenticated',roleAnonymous:claims.role==='anonymous',hasIat:typeof claims.iat==='number',hasExp:typeof claims.exp==='number'}));
  stage='managed-JWT';check(await verify(a.token)===a.id&&await verify(b.token)===b.id&&a.id!==b.id);
  stage='isolated-db';
- const {getPool}=await import('./lib/db.js');pool=getPool();check(pool); 
+ const {getPool}=await import('../lib/db.js');pool=getPool();check(pool); 
  await pool.query("INSERT INTO public.submissions(id,user_id,title,input_text,output_text,mode) VALUES($1,$2,'QA A','synthetic','synthetic','direct'),($3,$4,'QA B','synthetic','synthetic','direct')",[uuidA,a.id,uuidB,b.id]);
- const {default:app}=await import('./src/app.js');server=app.listen(0,'127.0.0.1');await once(server,'listening');const serverUrl='http://127.0.0.1:'+server.address().port+'/api/submissions';
+ const {default:app}=await import('../src/app.js');server=app.listen(0,'127.0.0.1');await once(server,'listening');const serverUrl='http://127.0.0.1:'+server.address().port+'/api/submissions';
  stage='owner-lists';const la=await req(serverUrl,{headers:{authorization:'Bearer '+a.token}});const lb=await req(serverUrl,{headers:{authorization:'Bearer '+b.token}});
  check(la.ok&&lb.ok&&(await la.json()).submissions.some(s=>s.id===uuidA)&&(await lb.json()).submissions.some(s=>s.id===uuidB));
  stage='cross-account';const xa=await req(serverUrl+'/'+uuidB,{headers:{authorization:'Bearer '+a.token}});const xb=await req(serverUrl+'/'+uuidA,{headers:{authorization:'Bearer '+b.token}});const guest=await req(serverUrl);
  check(xa.status===404&&xb.status===404&&guest.status===401);console.log('Fenlo QA PASS: two managed sign-ins; separate live database history; cross-account denied');
-}catch(e){console.log('Fenlo QA FAIL at '+stage+' ('+(e?.cause?.code||e?.name||'error')+')');process.exitCode=1}
+}catch(e){console.log('Fenlo QA FAIL at '+stage+' ('+(e?.cause?.code||e?.code||e?.name||'error')+')');process.exitCode=1}
 finally{if(server)await new Promise(r=>server.close(r));if(pool){try{await pool.query('DELETE FROM public.submissions WHERE id IN ($1,$2)',[uuidA,uuidB]);}catch{process.exitCode=1}await pool.end();}}
