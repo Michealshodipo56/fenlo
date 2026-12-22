@@ -6,10 +6,10 @@ import { API } from '../core/api.js';
 import { toast } from '../core/toast.js';
 
 const root = () => document.getElementById('app');
-let uploadedFile = null;
-let parsedFileText = '';
+const MAX_UPLOAD = 4 * 1024 * 1024;
+const MAX_TEXT = 25000;
 
-export async function renderSubmit() {
+export async function renderSubmit({ draft = '', upload = { file: null, text: '', revision: 0 } } = {}) {
   if (!canSubmit()) {
     renderPaywall();
     return;
@@ -29,16 +29,16 @@ export async function renderSubmit() {
         <div class="nb-card flat">
           <h3>Assignment instructions</h3>
           <p>Paste the full assignment prompt, question, or task description below.</p>
-          <textarea class="nb-input-area" id="assignment-text" placeholder="e.g. Write a 1500-word essay on the causes of the French Revolution. Include at least 3 primary sources…" required></textarea>
+          <textarea class="nb-input-area" id="assignment-text" placeholder="e.g. Write a 1500-word essay on the causes of the French Revolution. Include at least 3 primary sources…" maxlength="25000">${esc(draft)}</textarea>
         </div>
 
         <div class="nb-card flat nb-upload-card">
           <h3>Or upload a file</h3>
-          <input type="file" class="nb-upload-input" id="file-input" accept=".pdf,.docx,.doc,.png,.jpg,.jpeg,.webp,.txt" tabindex="-1" aria-hidden="true">
+          <input type="file" class="nb-upload-input" id="file-input" accept=".pdf,.docx,.txt" tabindex="-1" aria-hidden="true">
           <label class="nb-upload-zone" id="upload-zone" for="file-input">
             <span class="ic" aria-hidden="true">📎</span>
             <span class="nb-upload-title">Drop file here or click to browse</span>
-            <span class="nb-upload-hint">PDF · DOCX · PNG · JPG · TXT — max 10 MB</span>
+            <span class="nb-upload-hint">PDF · DOCX · TXT · max 4 MB</span>
           </label>
           <div id="file-chip"></div>
         </div>
@@ -70,8 +70,10 @@ export async function renderSubmit() {
   ${footer()}`;
 
   wireNav(r);
-  setupUpload();
-  setupForm();
+  const form = r.querySelector('#submit-form');
+  const owner = state.user?.id;
+  setupUpload(upload, () => form?.isConnected && owner === state.user?.id);
+  setupForm(form, owner, upload);
 }
 
 function remainingLabel() {
@@ -80,7 +82,7 @@ function remainingLabel() {
   return `${left} free submission${left === 1 ? '' : 's'} remaining this month`;
 }
 
-function setupUpload() {
+function setupUpload(upload, stillCurrent) {
   const zone = document.getElementById('upload-zone');
   const input = document.getElementById('file-input');
   const chip = document.getElementById('file-chip');
@@ -94,44 +96,73 @@ function setupUpload() {
   });
   input?.addEventListener('change', () => { if (input.files?.[0]) handleFile(input.files[0]); });
 
-  async function handleFile(file) {
-    if (file.size > 10 * 1024 * 1024) { toast('File too large — max 10 MB', 'err'); return; }
-    uploadedFile = file;
+  function showChip(file) {
     chip.innerHTML = `<div class="nb-file-chip"><span class="name">${esc(file.name)}</span><button type="button" id="remove-file">remove</button></div>`;
-    document.getElementById('remove-file')?.addEventListener('click', () => {
-      uploadedFile = null;
-      parsedFileText = '';
+    chip.querySelector('#remove-file')?.addEventListener('click', () => {
+      upload.revision++;
+      upload.file = null;
+      upload.text = '';
+      upload.loading = false;
       chip.innerHTML = '';
       input.value = '';
     });
+  }
+  if (upload.file) showChip(upload.file);
+
+  async function handleFile(file) {
+    if (!/\.(pdf|docx|txt)$/i.test(file.name)) {
+      toast('Choose a PDF, DOCX, or TXT file.', 'err');
+      return;
+    }
+    if (file.size > MAX_UPLOAD) { toast('File too large (4 MB maximum).', 'err'); return; }
+    const rev = ++upload.revision;
+    upload.file = file;
+    upload.text = '';
+    upload.loading = true;
+    showChip(file);
     try {
-      toast('Parsing file…');
       const res = await API.parseFile(file);
-      parsedFileText = res.text || '';
+      if (!stillCurrent() || rev !== upload.revision) return;
+      upload.text = res.text || '';
       toast('File parsed.', 'ok');
     } catch (err) {
+      if (!stillCurrent() || rev !== upload.revision) return;
+      upload.file = null;
+      chip.innerHTML = '';
+      input.value = '';
       toast(err.message || 'Failed to parse file', 'err');
+    } finally {
+      if (rev === upload.revision) upload.loading = false;
     }
   }
 }
 
-function setupForm() {
-  document.getElementById('submit-form')?.addEventListener('submit', async (e) => {
+function setupForm(form, owner, upload) {
+  form?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const text = document.getElementById('assignment-text')?.value?.trim();
-    const mode = document.querySelector('[name="mode"]:checked')?.value || 'full';
-    const combined = [text, parsedFileText].filter(Boolean).join('\n\n---\n\n');
-    if (!combined) { toast('Please enter assignment text or upload a file', 'err'); return; }
+    if (owner !== state.user?.id) return;
+    if (upload.loading) { toast('Wait for the file to finish loading.', 'err'); return; }
+    const text = form.querySelector('#assignment-text')?.value?.trim();
+    const mode = form.querySelector('[name="mode"]:checked')?.value || 'full';
+    const combined = [text, upload.text].filter(Boolean).join('\n\n---\n\n');
+    if (!combined || combined.length > MAX_TEXT) {
+      toast('Enter or upload 1–25,000 characters of assignment text.', 'err');
+      return;
+    }
 
     renderProcessing(mode);
+    const screen = document.querySelector('.nb-processing');
+    const stillCurrent = () => screen?.isConnected && owner === state.user?.id;
     try {
-      const res = await API.generate({ text: combined, mode, fileText: parsedFileText, fileName: uploadedFile?.name });
+      const res = await API.generate({ text: combined, mode, fileName: upload.file?.name });
+      if (!stillCurrent()) return;
       if (res.usage) setUsage(res.usage);
       if (res.submission) upsertSubmission(res.submission);
       navigate('result', { id: res.submission.id });
     } catch (err) {
+      if (!stillCurrent()) return;
       toast(err.message || 'Generation failed', 'err');
-      renderSubmit();
+      renderSubmit({ draft: text, upload });
     }
   });
 }
@@ -158,8 +189,8 @@ function renderPaywall() {
   <main class="nb-wrap nb-submit">
     <div class="nb-empty">
       <h4>Free tier limit reached</h4>
-      <p>You've used all ${state.usageLimit} free submissions this month. Upgrade to keep going.</p>
-      <button class="nb-btn primary" data-nav="pricing" type="button">view plans →</button>
+      <p>You’ve used all ${state.usageLimit} submissions for this month. Your limit resets at the start of next month (UTC).</p>
+      <button class="nb-btn primary" data-nav="history" type="button">open history →</button>
     </div>
   </main>
   ${footer()}`;

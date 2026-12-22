@@ -1,95 +1,68 @@
 import pg from 'pg';
-import {
-  memoryGetUsage,
-  memoryCanGenerate,
-  memoryIncrementUsage,
-  memorySetPlan,
-  memoryCreateSubmission,
-  memoryListSubmissions,
-  memoryGetSubmission,
-  memoryUpdateSubmission,
-} from './memory-store.js';
 
 const { Pool } = pg;
+let pool;
 
-let pool = null;
-let dbReachable = null; // null = unknown, true/false after probe
-let lastProbeAt = 0;
-
-export function hasDb() {
-  return Boolean(process.env.DATABASE_URL);
-}
-
-export function forceMemoryMode() {
-  return process.env.MEMORY_MODE === '1' || process.env.MEMORY_MODE === 'true';
-}
+export const hasDb = () => Boolean(process.env.DATABASE_URL);
+export const forceMemoryMode = () =>
+  !hasDb() && !process.env.VERCEL_ENV && process.env.VERCEL !== '1' &&
+  process.env.NODE_ENV !== 'production' && ['1', 'true'].includes(process.env.MEMORY_MODE);
 
 export function getPool() {
-  if (!hasDb() || forceMemoryMode()) return null;
+  if (!hasDb()) return null;
   if (!pool) {
-    const url = process.env.DATABASE_URL || '';
-    const needsSsl =
-      process.env.NODE_ENV === 'production' ||
-      /neon\.tech|sslmode=require/i.test(url);
+    const url = new URL(process.env.DATABASE_URL);
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    const useTls = !local || process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL_ENV);
+    // URL SSL flags override the Pool ssl object. Pin certificate validation.
+    if (useTls) {
+      for (const param of ['sslmode', 'ssl', 'sslcert', 'sslkey', 'sslrootcert', 'uselibpqcompat']) {
+        url.searchParams.delete(param);
+      }
+      url.searchParams.set('sslmode', 'verify-full');
+    }
     pool = new Pool({
-      connectionString: url,
-      ssl: needsSsl ? { rejectUnauthorized: true } : undefined,
-      max: 5,
-      connectionTimeoutMillis: 8000,
+      connectionString: url.href,
+      ...(useTls ? { ssl: { rejectUnauthorized: true } } : {}),
+      max: 5, connectionTimeoutMillis: 5000, statement_timeout: 6000,
     });
+    pool.on('error', () => console.error('Fenlo database idle connection lost'));
   }
   return pool;
 }
 
 export async function pingDb() {
-  if (forceMemoryMode()) {
-    return { connected: false, reason: 'MEMORY_MODE=1 (local in-memory store)', memory: true };
-  }
-  const p = getPool();
-  if (!p) return { connected: false, reason: 'DATABASE_URL not set', memory: true };
   try {
-    await p.query('SELECT 1');
-    dbReachable = true;
-    lastProbeAt = Date.now();
+    const pool = getPool();
+    if (!pool) return { connected: false };
+    await pool.query('SELECT 1 FROM submissions LIMIT 0');
+    await pool.query('SELECT 1 FROM usage LIMIT 0');
     return { connected: true };
-  } catch (err) {
-    dbReachable = false;
-    lastProbeAt = Date.now();
-    return { connected: false, reason: err.message, memory: true };
+  } catch {
+    return { connected: false };
   }
-}
-
-/** Prefer Neon; fall back to memory when unreachable (school networks often block :5432). */
-export async function useMemory() {
-  if (forceMemoryMode() || !hasDb()) return true;
-  if (dbReachable === true && Date.now() - lastProbeAt < 30_000) return false;
-  if (dbReachable === false && Date.now() - lastProbeAt < 30_000) return true;
-  const ping = await pingDb();
-  return !ping.connected;
 }
 
 export async function query(text, params = []) {
-  const p = getPool();
-  if (!p) throw new Error('Database not configured');
-  try {
-    const result = await p.query(text, params);
-    dbReachable = true;
-    lastProbeAt = Date.now();
-    return result;
-  } catch (err) {
-    dbReachable = false;
-    lastProbeAt = Date.now();
-    throw err;
-  }
+  const pool = getPool();
+  if (!pool) throw new Error('Database not configured');
+  return pool.query(text, params);
 }
 
-export const memory = {
-  getUsage: memoryGetUsage,
-  canGenerate: memoryCanGenerate,
-  incrementUsage: memoryIncrementUsage,
-  setPlan: memorySetPlan,
-  createSubmission: memoryCreateSubmission,
-  listSubmissions: memoryListSubmissions,
-  getSubmission: memoryGetSubmission,
-  updateSubmission: memoryUpdateSubmission,
-};
+export async function inTransaction(fn) {
+  const pool = getPool();
+  if (!pool) throw new Error('Database not configured');
+  const client = await pool.connect();
+  let discard = false;
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch { discard = true; }
+    throw err;
+  } finally {
+    client.release(discard);
+  }
+}
