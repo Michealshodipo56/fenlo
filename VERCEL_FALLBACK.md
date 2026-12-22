@@ -98,3 +98,9 @@ Local reproduction (without real DB or provider keys):
 FENLO_SAME_ORIGIN_PREVIEW=1 VERCEL_ENV=preview npm start`.
 Check `/`, `/history`, `/result/example`, `/assets/js/core/config.js` and
 `/health`. The API must stay unavailable without account configuration.
+
+## One-request provider acceptance smoke
+
+This opt-in test runs only in a protected Vercel Preview with the exact disposable Fenlo QA Neon auth endpoint and database; never use production, copied production data, or real users. Confirm QA email verification is disabled before creating the synthetic account. Set branch-scoped `FENLO_RUN_PROVIDER_SMOKE=1`, `FENLO_ACCOUNTS_PREVIEW=1`, the approved provider and exact model, and supply its credential through the approved secret transfer. Leave `FENLO_RUN_LIVE_SMOKE`, `FENLO_GENERATION_ENABLED` and production activation unset. The child process enables generation only for its loopback test; hosted generation stays off.
+
+An atomic QA marker and durable global budget gate one synthetic provider attempt. The runner verifies managed sign-in, arithmetic output, persisted ownership, and quota. It deletes only the synthetic submission and usage rows, invalidates the temporary session, and preserves the marker and global budget so a retry or deploy cannot spend twice. A blank synthetic Auth user can remain in the disposable project for admin cleanup. No passwords, tokens, output, key values, or provider error bodies are logged. Turn off the smoke flag after the first result and do not manually retry a possible charge.

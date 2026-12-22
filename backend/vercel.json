@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "express",
-  "buildCommand": "npm run build:preview && if [ \"$FENLO_RUN_LIVE_SMOKE\" = 1 ]; then node test/managed-preview-smoke.mjs; fi",
+  "buildCommand": "npm run build:preview && if [ \"$FENLO_RUN_LIVE_SMOKE\" = 1 ]; then node test/managed-preview-smoke.mjs; fi && if [ \"$FENLO_RUN_PROVIDER_SMOKE\" = 1 ]; then node test/provider-preview-smoke.mjs; fi",
   "rewrites": [
     {
       "source": "/",
