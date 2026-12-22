@@ -44,12 +44,19 @@ async function buildManifest(publicDir) {
   return '// Generated for this preview only. Do not commit.\nexport default ' + JSON.stringify(files) + ';\n';
 }
 
-if (process.env.FENLO_SAME_ORIGIN_PREVIEW !== '1' || process.env.VERCEL_ENV === 'production') {
+const production = process.env.VERCEL_ENV === 'production';
+const enabled = production
+  ? process.env.FENLO_SAME_ORIGIN_PRODUCTION === '1' && process.env.FENLO_ACCOUNTS_PRODUCTION === '1'
+  : process.env.FENLO_SAME_ORIGIN_PREVIEW === '1';
+if (!enabled) {
   // Do not unexpectedly ship a combined frontend on the existing API deployment.
   await writeFile(manifestPath, emptyManifest);
   console.log('Fenlo combined frontend is disabled for this build.');
 } else {
   const auth = (process.env.NEON_AUTH_URL || '').trim().replace(/\/$/, '');
+  if (production && auth !== 'https://ep-tiny-wind-ai3siy50.neonauth.c-4.us-east-1.aws.neon.tech/neondb/auth') {
+    throw new Error('Production must use the existing Fenlo identity issuer.');
+  }
   if (auth) {
     const u = new URL(auth);
     if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash ||
@@ -81,12 +88,14 @@ if (process.env.FENLO_SAME_ORIGIN_PREVIEW !== '1' || process.env.VERCEL_ENV === 
 
     const web = join(stage, 'public');
     const htmlPath = join(web, 'index.html');
-    const html = (await readFile(htmlPath, 'utf8')).replace(
+    if (!production) {
+      const html = (await readFile(htmlPath, 'utf8')).replace(
       /<meta name="robots" content="[^"]*">/,
       '<meta name="robots" content="noindex, nofollow">',
     );
     await writeFile(htmlPath, html);
     await writeFile(join(web, 'robots.txt'), 'User-agent: *\nDisallow: /\n');
+    }
     await cp(web, output, { recursive: true });
     await rm(dest, { recursive: true, force: true });
     await rename(output, dest);
