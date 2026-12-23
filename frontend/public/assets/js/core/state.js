@@ -1,6 +1,20 @@
+// Guest output stays in this tab, not in the account database. Never persist
+// account results in guest storage; a login/logout switches separate lists.
+const GUEST_STORAGE = 'fenlo.guest.session.v1';
+function guestSubmissions() {
+  try {
+    const list = JSON.parse(sessionStorage.getItem(GUEST_STORAGE) || '[]');
+    return Array.isArray(list) ? list.filter(s=>s && typeof s.id==='string' && typeof s.output==='string').slice(0,20) : [];
+  } catch { return []; }
+}
+function saveGuest() {
+  if (state.user) return;
+  try { sessionStorage.setItem(GUEST_STORAGE,JSON.stringify(state.submissions.slice(0,20))); } catch {}
+}
+
 export const state = {
   user: null,
-  submissions: [],
+  submissions: guestSubmissions(),
   usageCount: 0,
   usageLimit: 10,
   plan: 'free',
@@ -9,7 +23,7 @@ export const state = {
 
 export function setUser(user) {
   if (state.user?.id !== user?.id) {
-    state.submissions = [];
+    state.submissions = user ? [] : guestSubmissions();
     state.usageCount = 0;
     state.usageLimit = 10;
     state.plan = 'free';
@@ -40,6 +54,7 @@ export function upsertSubmission(sub) {
   const idx = state.submissions.findIndex((s) => s.id === sub.id);
   if (idx >= 0) state.submissions[idx] = sub;
   else state.submissions.unshift(sub);
+  saveGuest();
 }
 
 export function canSubmit() {

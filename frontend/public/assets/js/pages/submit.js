@@ -9,7 +9,7 @@ const root = () => document.getElementById('app');
 const MAX_UPLOAD = 4 * 1024 * 1024;
 const MAX_TEXT = 25000;
 
-export async function renderSubmit({ draft = '', upload = { file: null, text: '', revision: 0 } } = {}) {
+export async function renderSubmit({ draft = '', selectedMode = 'full', upload = { file: null, text: '', revision: 0 } } = {}) {
   if (!canSubmit()) {
     renderPaywall();
     return;
@@ -50,11 +50,11 @@ export async function renderSubmit({ draft = '', upload = { file: null, text: ''
           <fieldset class="nb-mode-picker">
             <legend class="sr-only">Choose output mode</legend>
             <label class="nb-mode-opt">
-              <input type="radio" name="mode" value="full" checked>
+              <input type="radio" name="mode" value="full" ${selectedMode === 'full' ? 'checked' : ''}>
               <span class="t"><b>Full Assignment</b><em>Formatted essay, report, or structured submission with headers and citations.</em></span>
             </label>
             <label class="nb-mode-opt">
-              <input type="radio" name="mode" value="direct">
+              <input type="radio" name="mode" value="direct" ${selectedMode === 'direct' ? 'checked' : ''}>
               <span class="t"><b>Direct Answer</b><em>Concise solution only — no filler, no essay structure.</em></span>
             </label>
           </fieldset>
@@ -162,7 +162,7 @@ function setupForm(form, owner, upload) {
     } catch (err) {
       if (!stillCurrent()) return;
       toast(err.message || 'Generation failed', 'err');
-      renderSubmit({ draft: text, upload });
+      renderSubmit({ draft: text, selectedMode: mode, upload });
     }
   });
 }

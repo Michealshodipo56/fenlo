@@ -30,6 +30,7 @@ export async function renderHistory() {
     <div class="nb-crumbs"><a data-nav="home" href="/">home</a><span class="sep">/</span><span>history</span></div>
     <div class="nb-sh" style="margin-top:24px">
       <h2>Your <em>submissions</em></h2>
+      ${state.user ? '' : '<p class="muted">Guest results stay in this browser tab. Sign in for synced history.</p>'}
       ${subs.length ? `<a class="more" data-nav="submit">new →</a>` : ''}
     </div>
 

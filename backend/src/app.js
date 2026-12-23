@@ -12,6 +12,7 @@ import { createParseRouter } from '../routes/parse.js';
 import exportRouter from '../routes/export.js';
 import { createSubmissionsRouter } from '../routes/submissions.js';
 import usageRouter from '../routes/usage.js';
+import { createGuestRouter, guestConfiguration, guestIdentity } from '../routes/guest.js';
 
 function previewAllows(req) {
   const secret = process.env.FENLO_PREVIEW_SMOKE_TOKEN;
@@ -28,7 +29,7 @@ function previewAllows(req) {
 }
 
 export function createApp({ verificationOnly = false, verify = null,
-  hosted = false, generate = createGenerationService() } = {}) {
+  hosted = false, generate = createGenerationService(), identifyGuest = guestIdentity } = {}) {
   const app = express();
   const productionFrontend = process.env.VERCEL_ENV === 'production' &&
     process.env.FENLO_SAME_ORIGIN_PRODUCTION === '1' && process.env.FENLO_ACCOUNTS_PRODUCTION === '1';
@@ -64,6 +65,14 @@ export function createApp({ verificationOnly = false, verify = null,
     (process.env.VERCEL_ENV === 'production' && process.env.FENLO_ACCOUNTS_PRODUCTION === '1' && productionDataReady())
   ) && Boolean(process.env.NEON_AUTH_URL) && Boolean(process.env.DATABASE_URL) &&
     allowedOrigins().length > 0 && !allowedOrigins().includes('*');
+  // Guest routes operate on anonymous quota counters only; signed account APIs
+  // keep their original JWT gate. Missing configuration fails closed.
+  app.use('/api/guest', (req, res, next) => {
+    if (!guestConfiguration() || (verificationOnly && !hostedAccountsEnabled())) {
+      return res.status(503).json({ error: 'Guest access is temporarily unavailable.' });
+    }
+    return next();
+  }, createGuestRouter({ generate, identifyGuest }));
   app.use((req, res, next) => {
     if (req.method === 'GET' && req.path === '/health') return next();
     if (verificationOnly && previewAllows(req)) return next();

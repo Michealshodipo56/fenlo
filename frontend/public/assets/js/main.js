@@ -36,9 +36,11 @@ document.addEventListener('click', async (e) => {
     try {
       await signOut();
       setUser(null);
+      root.innerHTML = topbar('home');
       await syncFromServer();
       toast('Signed out.', 'ok');
       rerenderTopbar();
+      bootFromPath('home');
     } catch (err) {
       toast(err.message || 'Sign-out failed', 'err');
     }
@@ -50,8 +52,7 @@ async function syncFromServer() {
   const userId = state.user?.id;
   const generation = ++syncGeneration;
   setUsage(null);
-  setSubmissions([]);
-  if (!userId) return;
+  if (userId) setSubmissions([]);
   try {
     const [usageRes, subsRes] = await Promise.all([
       API.getUsage(),
@@ -76,21 +77,24 @@ async function init() {
   await syncFromServer();
   bootFromPath('home');
 
-  let firstAuth = true;
   onAuthChange(async (user) => {
+    if (state.user?.id === user?.id) return;
     setUser(user);
+    root.innerHTML = topbar('home');
     await syncFromServer();
     rerenderTopbar();
-    if (firstAuth) { firstAuth = false; return; }
     bootFromPath('home');
   });
 }
 
 document.addEventListener('fenlo:auth-changed', async () => {
   const user = await currentUser();
+  if (state.user?.id === user?.id) return;
   setUser(user);
+  root.innerHTML = topbar('home');
   await syncFromServer();
   rerenderTopbar();
+  bootFromPath('home');
 });
 
 document.addEventListener('fenlo:usage', (e) => setUsage(e.detail));

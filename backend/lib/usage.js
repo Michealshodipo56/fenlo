@@ -21,9 +21,9 @@ function publicUsage(count, limit) {
   return { count, plan: 'free', limit, remaining: Math.max(0, limit - count) };
 }
 
-export async function getUsage(userId) {
+export async function getUsage(userId, limitOverride = null) {
   if (useMemory()) return memoryGetUsage(userId);
-  const limit = positiveInt(process.env.FENLO_GENERATION_MONTHLY_CAP) ??
+  const limit = limitOverride ?? positiveInt(process.env.FENLO_GENERATION_MONTHLY_CAP) ??
     positiveInt(process.env.FREE_TIER_LIMIT) ?? 10;
   const { rows } = await query(
     `SELECT CASE WHEN reset_at >= ${PERIOD} THEN GREATEST(COALESCE(count, 0), 0) ELSE 0 END AS count
@@ -34,7 +34,7 @@ export async function getUsage(userId) {
 
 export class GenerationLimit extends Error {}
 
-export async function reserveGeneration(userId, { accountCap, globalCap }) {
+export async function reserveGeneration(userId, { accountCap, globalCap, guestPoolCap = null }) {
   return inTransaction(async (client) => {
     const { rows } = await client.query(
       `INSERT INTO usage (user_id, count, plan, reset_at) VALUES ($1, 1, 'free', ${PERIOD})
@@ -46,6 +46,17 @@ export async function reserveGeneration(userId, { accountCap, globalCap }) {
     );
     if (!rows.length) throw new GenerationLimit('Your monthly generation limit has been reached.');
     const { count, period } = rows[0];
+    if (guestPoolCap !== null) {
+      const pool = await client.query(
+        `INSERT INTO usage (user_id, count, plan, reset_at) VALUES ('guest_pool_generation', 1, 'free', ${PERIOD})
+         ON CONFLICT (user_id) DO UPDATE SET
+           count = (CASE WHEN usage.reset_at >= ${PERIOD} THEN GREATEST(COALESCE(usage.count, 0), 0) ELSE 0 END) + 1,
+           reset_at = ${PERIOD}
+         WHERE usage.reset_at IS NULL OR usage.reset_at < ${PERIOD} OR COALESCE(usage.count, 0) < $1
+         RETURNING count`, [guestPoolCap],
+      );
+      if (!pool.rows.length) throw new GenerationLimit('The guest generation limit has been reached. Sign in to continue.');
+    }
     const budget = await client.query(
       `INSERT INTO fenlo_generation_budget (period, count) VALUES ($1::date, 1)
        ON CONFLICT (period) DO UPDATE SET count=fenlo_generation_budget.count + 1

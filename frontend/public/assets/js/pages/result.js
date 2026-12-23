@@ -78,6 +78,7 @@ export async function renderResult({ id }) {
     btn.textContent = 'regenerating…';
     try {
       const res = await API.regenerate(sub.id);
+      if (state.user?.id !== userId) return;
       if (res.usage) setUsage(res.usage);
       if (res.submission) {
         upsertSubmission(res.submission);

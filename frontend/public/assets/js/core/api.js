@@ -1,6 +1,7 @@
 import { toast } from './toast.js';
 import { API_BASE } from './config.js';
 import { accountAccessToken } from './auth.js';
+import { state } from './state.js';
 
 function apiUrl(path) {
   const base = API_BASE || window.__FENLO_API_URL__ || '';
@@ -14,12 +15,12 @@ async function authHeaders(extra = {}) {
   };
 }
 
-async function request(path, opts = {}) {
+async function request(path, opts = {}, guest = false) {
   const res = await fetch(apiUrl(path), {
     ...opts,
     credentials: 'omit',
     headers: {
-      ...(await authHeaders()),
+      ...(guest ? {} : await authHeaders()),
       ...(opts.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...opts.headers,
     },
@@ -31,25 +32,32 @@ async function request(path, opts = {}) {
 
 export const API = {
   async getUsage() {
-    return request('/api/usage');
+    return state.user ? request('/api/usage') : request('/api/guest/usage', {}, true);
   },
 
   async getSubmissions() {
-    return request('/api/submissions');
+    return state.user ? request('/api/submissions') : { submissions: state.submissions };
   },
 
   async getSubmission(id) {
-    return request(`/api/submissions/${encodeURIComponent(id)}`);
+    return state.user ? request(`/api/submissions/${encodeURIComponent(id)}`) : { submission: state.submissions.find(s => s.id === id) || null };
   },
 
   async generate({ text, mode, fileText, fileName }) {
-    return request('/api/generate', {
+    const guest = !state.user;
+    return request(guest ? '/api/guest/generate' : '/api/generate', {
       method: 'POST',
       body: JSON.stringify({ text, mode, fileText, fileName }),
-    });
+    }, guest);
   },
 
   async regenerate(id) {
+    if (!state.user) {
+      const sub = state.submissions.find(s=>s.id===id);
+      if (!sub) throw new Error('Guest result is no longer available.');
+      const generated = await API.generate({text:sub.input,mode:sub.mode,fileName:sub.fileName});
+      return {...generated,submission:{...generated.submission,id}};
+    }
     return request(`/api/submissions/${encodeURIComponent(id)}/regenerate`, {
       method: 'POST',
       body: JSON.stringify({}),
@@ -66,14 +74,16 @@ export const API = {
   async parseFile(file) {
     const fd = new FormData();
     fd.append('file', file);
-    return request('/api/parse', { method: 'POST', body: fd });
+    const guest = !state.user;
+    return request(guest ? '/api/guest/parse' : '/api/parse', { method: 'POST', body: fd }, guest);
   },
 
   async exportResult({ content, title, format }) {
-    const res = await fetch(apiUrl('/api/export'), {
+    const guest = !state.user;
+    const res = await fetch(apiUrl(guest ? '/api/guest/export' : '/api/export'), {
       method: 'POST',
       credentials: 'omit',
-      headers: await authHeaders({ 'Content-Type': 'application/json' }),
+      headers: guest ? { 'Content-Type': 'application/json' } : await authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ content, title, format }),
     });
     if (!res.ok) {

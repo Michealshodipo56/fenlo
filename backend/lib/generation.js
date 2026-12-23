@@ -8,9 +8,10 @@ export const MAX_INPUT = 25000;
 export class GenerationUnavailable extends Error {}
 
 export function createGenerationService({ ask = generateContent } = {}) {
-  return async function generate({ userId, text, mode, save }) {
+  return async function generate({ userId, text, mode, save, guestQuota = null }) {
     const provider = providerConfiguration();
-    const quota = quotaConfiguration();
+    const baseQuota = quotaConfiguration();
+    const quota = guestQuota && baseQuota ? { accountCap: Math.min(guestQuota.accountCap, baseQuota.accountCap), globalCap: baseQuota.globalCap, guestPoolCap: Math.min(guestQuota.poolCap, baseQuota.globalCap) } : baseQuota;
     if (!provider || !quota || !hasDb()) {
       throw new GenerationUnavailable('Generation is not configured.');
     }
